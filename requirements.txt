@@ -10,4 +10,7 @@ python-dotenv
 earthengine-api
 geemap
 folium
+psycopg2-binary
+passlib[bcrypt]
+itsdangerous
 
