@@ -1,6 +1,6 @@
 from fastapi import FastAPI, HTTPException, Request, Response, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 import psycopg2
 from passlib.context import CryptContext
@@ -10,7 +10,7 @@ import requests
 from pathlib import Path
 import os
 import ee
-from dotenv import load_dotenvf
+from dotenv import load_dotenv
 from google import genai
 
 import pandas as pd
