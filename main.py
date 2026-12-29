@@ -10,7 +10,7 @@ import requests
 from pathlib import Path
 import os
 import ee
-from dotenv import load_dotenv
+from dotenv import load_dotenvf
 from google import genai
 
 import pandas as pd
@@ -182,6 +182,7 @@ HTML_FILE_PATH = (
     BASE_DIR
     / "my_gpt.html"
 )
+SIGNUP_HTML_PATH = BASE_DIR / "signup.html"
 
 
 # =========================================================
@@ -1058,7 +1059,11 @@ def read_root(request: Request):
     if get_current_user(request):
         return RedirectResponse(url="/app", status_code=302)
     return FileResponse(LOGIN_HTML_PATH, media_type="text/html")
-
+@app.get("/signup")
+def signup_page(request: Request):
+    if get_current_user(request):
+        return RedirectResponse(url="/app", status_code=302)
+    return FileResponse(SIGNUP_HTML_PATH, media_type="text/html")
 
 @app.get("/app")
 def main_app(request: Request):
@@ -1173,7 +1178,7 @@ def get_districts(state: str):
 @app.post("/generate-map")
 
 def generate_map(
-    data: MapRequest
+    data: MapRequest,
     user: str = Depends(require_user)
 ):
 
@@ -1234,38 +1239,9 @@ def generate_map(
             "/map"
 
     }
-# =========================================================
-# SERVE GENERATED SENTINEL MAP
-# =========================================================
-
-@app.get("/map")
-
-def get_map():
-
-    map_path = (
-        BASE_DIR /
-        "moil_manganese_map.html"
-    )
 
 
-    if not map_path.exists():
 
-        raise HTTPException(
-
-            status_code=404,
-
-            detail="Map has not been generated yet"
-
-        )
-
-
-    return FileResponse(
-
-        map_path,
-
-        media_type="text/html"
-
-    )
 # =========================================================
 # MAIN PREDICTION
 # =========================================================
