@@ -1,7 +1,10 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+import psycopg2
+from passlib.context import CryptContext
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 import json
 import requests
 from pathlib import Path
@@ -42,6 +45,75 @@ gemini_client = (
 
 print("Gemini API key found:", bool(GEMINI_API_KEY))
 print("Gemini client initialized:", gemini_client is not None)
+
+# =========================================================
+# AUTH & NEON POSTGRESQL SETUP
+# =========================================================
+
+DATABASE_URL = os.getenv("DATABASE_URL")
+SECRET_KEY = os.getenv("SECRET_KEY", "change-this-secret-key-in-render")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
+
+COOKIE_NAME = "geomn_session"
+IS_PROD = os.getenv("RENDER") is not None
+
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+serializer = URLSafeTimedSerializer(SECRET_KEY)
+
+
+def get_db_conn():
+    if not DATABASE_URL:
+        raise RuntimeError("DATABASE_URL environment variable is not set.")
+    return psycopg2.connect(DATABASE_URL)
+
+
+def init_db():
+    conn = get_db_conn()
+    cur = conn.cursor()
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            id SERIAL PRIMARY KEY,
+            username VARCHAR(100) UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+    cur.execute("SELECT id FROM users WHERE username = %s", ("admin",))
+    if not cur.fetchone():
+        hashed = pwd_context.hash(ADMIN_PASSWORD)
+        cur.execute(
+            "INSERT INTO users (username, password_hash) VALUES (%s, %s)",
+            ("admin", hashed)
+        )
+    conn.commit()
+    cur.close()
+    conn.close()
+    print("✓ Neon PostgreSQL initialized & admin user ready")
+
+
+if DATABASE_URL:
+    try:
+        init_db()
+    except Exception as e:
+        print("✗ DATABASE INIT ERROR:", e)
+
+
+def get_current_user(request: Request) -> str | None:
+    token = request.cookies.get(COOKIE_NAME)
+    if not token:
+        return None
+    try:
+        data = serializer.loads(token, max_age=60 * 60 * 24 )
+        return data.get("username")
+    except (BadSignature, SignatureExpired):
+        return None
+
+
+def require_user(request: Request) -> str:
+    user = get_current_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return user
 
 # =========================================================
 # INITIALIZE GOOGLE EARTH ENGINE
@@ -173,7 +245,9 @@ except Exception as e:
 # =========================================================
 # REQUEST MODEL
 # =========================================================
-
+class LoginRequest(BaseModel):
+    username: str
+    password: str
 class PredictionInput(BaseModel):
     state: str
     district: str
@@ -884,46 +958,121 @@ Format clearly with headings and bullet points.
 
         return None
 
+# =========================================================
+# AUTH ROUTES
+# =========================================================
 
+@app.post("/api/login")
+def login(data: LoginRequest, response: Response):
+    username = data.username.strip()
+    if not username or not data.password:
+        raise HTTPException(status_code=400, detail="Username and password required")
+
+    try:
+        conn = get_db_conn()
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT password_hash FROM users WHERE username = %s",
+            (username,)
+        )
+        row = cur.fetchone()
+        cur.close()
+        conn.close()
+    except Exception as e:
+        print("✗ LOGIN DB ERROR:", e)
+        raise HTTPException(status_code=500, detail="Database error")
+
+    if not row or not pwd_context.verify(data.password, row[0]):
+        raise HTTPException(status_code=401, detail="Invalid UID or password")
+
+    token = serializer.dumps({"username": username})
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=IS_PROD,
+        max_age=60 * 60 * 24 * 7
+    )
+    return {"status": "ok", "username": username}
+
+
+@app.post("/api/signup")
+def signup(data: LoginRequest, response: Response):
+    username = data.username.strip()
+    if len(username) < 3 or len(data.password) < 6:
+        raise HTTPException(
+            status_code=400,
+            detail="Username must be at least 3 characters and password at least 6 characters"
+        )
+
+    try:
+        conn = get_db_conn()
+        cur = conn.cursor()
+
+        cur.execute("SELECT id FROM users WHERE username = %s", (username,))
+        if cur.fetchone():
+            cur.close()
+            conn.close()
+            raise HTTPException(status_code=400, detail="Username already exists")
+
+        hashed = pwd_context.hash(data.password)
+        cur.execute(
+            "INSERT INTO users (username, password_hash) VALUES (%s, %s)",
+            (username, hashed)
+        )
+        conn.commit()
+        cur.close()
+        conn.close()
+    except HTTPException:
+        raise
+    except Exception as e:
+        print("✗ SIGNUP DB ERROR:", e)
+        raise HTTPException(status_code=500, detail="Database error")
+
+    token = serializer.dumps({"username": username})
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=IS_PROD,
+        max_age=60 * 60 * 24 * 7
+    )
+    return {"status": "created", "username": username}
+
+
+@app.post("/api/logout")
+def logout(response: Response):
+    response.delete_cookie(key=COOKIE_NAME)
+    return {"status": "logged_out"}
+    
 # =========================================================
 # HOME
 # =========================================================
 
-@app.get("/")
-def read_root():
 
-    return FileResponse(
-        LOGIN_HTML_PATH,
-        media_type="text/html"
-    )
+
+@app.get("/")
+def read_root(request: Request):
+    if get_current_user(request):
+        return RedirectResponse(url="/app", status_code=302)
+    return FileResponse(LOGIN_HTML_PATH, media_type="text/html")
+
 
 @app.get("/app")
-def main_app():
-    return FileResponse(
-        HTML_FILE_PATH,
-        media_type="text/html"
-    )
-# =========================================================
-# SERVE MANGANESE MAP
-# =========================================================
+def main_app(request: Request):
+    if not get_current_user(request):
+        return RedirectResponse(url="/", status_code=302)
+    return FileResponse(HTML_FILE_PATH, media_type="text/html")
+
 
 @app.get("/map")
-
-def get_map():
-
+def get_map(user: str = Depends(require_user)):
     map_file = BASE_DIR / "moil_manganese_map.html"
-
     if not map_file.exists():
-
-        raise HTTPException(
-            status_code=404,
-            detail="Map file not found"
-        )
-
-    return FileResponse(
-        map_file,
-        media_type="text/html"
-    )
+        raise HTTPException(status_code=404, detail="Map file not found")
+    return FileResponse(map_file, media_type="text/html")
 
 # =========================================================
 # HEALTH CHECK
@@ -1025,6 +1174,7 @@ def get_districts(state: str):
 
 def generate_map(
     data: MapRequest
+    user: str = Depends(require_user)
 ):
 
     if not EARTH_ENGINE_AVAILABLE:
@@ -1119,9 +1269,12 @@ def get_map():
 # =========================================================
 # MAIN PREDICTION
 # =========================================================
-
 @app.post("/predict")
-def predict(data: PredictionInput):
+def predict(
+    data: PredictionInput,
+    user: str = Depends(require_user)
+):
+
 
 
     if equipment_model is None:
