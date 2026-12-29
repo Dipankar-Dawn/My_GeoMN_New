@@ -103,7 +103,7 @@ def get_current_user(request: Request) -> str | None:
     if not token:
         return None
     try:
-        data = serializer.loads(token, max_age=60 * 60 * 24 )
+        data = serializer.loads(token, max_age=60 * 60 * 24 * 7)
         return data.get("username")
     except (BadSignature, SignatureExpired):
         return None
