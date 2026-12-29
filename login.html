@@ -245,6 +245,15 @@
                     <span>Login</span>
                     <i data-lucide="arrow-right" class="w-4 h-4 transition-transform group-hover:translate-x-1"></i>
                 </button>
+                <!-- Sign Up Button -->
+                <button 
+                    type="button"
+                    onclick="doSignup()" 
+                    class="w-full py-2.5 text-sm font-semibold text-white/90 hover:text-white tracking-wide transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                    <span>Sign Up</span>
+                    <i data-lucide="user-plus" class="w-4 h-4"></i>
+                </button>
 
                 <!-- Dynamic Message Display -->
                 <div id="msg" class="text-red-400 text-xs text-center font-medium min-h-[20px] pt-1"></div>
@@ -253,42 +262,56 @@
         </div>
     </main>
 
-    <script>
+<script>
         // Initialize Lucide Icons
         lucide.createIcons();
 
-        // 1. EDIT YOUR HARDCODED USERNAMES/PASSWORDS HERE
-        const USERS = {
-            "admin": "admin123",
-            "user1": "pass123",
-            "sam": "sam@2026"
-        };
-
-        function doLogin() {
+        async function submitAuth(endpoint) {
             const uid = document.getElementById('uid').value.trim();
             const pwd = document.getElementById('pwd').value;
             const msg = document.getElementById('msg');
 
-            if (USERS[uid] && USERS[uid] === pwd) {
-                // Save login state so index.html can verify
-                sessionStorage.setItem('isLoggedIn', 'true');
-                sessionStorage.setItem('loggedUser', uid);
-                // Redirect to your actual website
+            if (!uid || !pwd) {
+                msg.textContent = 'Please enter both username and password';
+                return;
+            }
+
+            msg.textContent = '';
+
+            try {
+                const res = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ username: uid, password: pwd })
+                });
+
+                const data = await res.json();
+
+                if (!res.ok) {
+                    msg.textContent = data.detail || 'Authentication failed';
+                    return;
+                }
+
+                // Cookie is now set by the server; enter the app
                 window.location.href = '/app';
-            } else {
-                msg.textContent = 'Invalid UID or password';
+            } catch (err) {
+                msg.textContent = 'Network error. Please try again.';
             }
         }
 
-        // Allow Enter key to login
-        document.addEventListener('keydown', e => { 
-            if (e.key === 'Enter') doLogin(); 
-        });
-
-        // If already logged in, skip login
-        if (sessionStorage.getItem('isLoggedIn') === 'true') {
-            window.location.href = '/app';
+        function doLogin() {
+            submitAuth('/api/login');
         }
+        function doSignup() {
+            window.location.href = '/signup';
+        }
+        
+
+        // Allow Enter key to login
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Enter') doLogin();
+        });
 
         // Eye Icon Toggle Functionality
         const togglePasswordBtn = document.getElementById('togglePassword');
@@ -299,9 +322,8 @@
             const isPassword = pwdInput.getAttribute('type') === 'password';
             pwdInput.setAttribute('type', isPassword ? 'text' : 'password');
 
-            // Swap Eye / Eye-Off Icon
-            togglePasswordBtn.innerHTML = isPassword 
-                ? '<i data-lucide="eye-off" id="eyeIcon" class="w-5 h-5 transition-transform duration-300 group-hover:scale-110"></i>' 
+            togglePasswordBtn.innerHTML = isPassword
+                ? '<i data-lucide="eye-off" id="eyeIcon" class="w-5 h-5 transition-transform duration-300 group-hover:scale-110"></i>'
                 : '<i data-lucide="eye" id="eyeIcon" class="w-5 h-5 transition-transform duration-300 group-hover:scale-110"></i>';
 
             lucide.createIcons();
